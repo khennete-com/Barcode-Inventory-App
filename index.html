@@ -1,0 +1,1551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+
+<link rel="manifest" href="manifest.json">
+
+<meta name="theme-color" content="#222222">
+
+<meta name="apple-mobile-web-app-capable" content="yes">
+
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+<meta name="apple-mobile-web-app-title" content="Inventory">
+
+<title>Barcode Inventory System</title>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+
+*{
+    box-sizing:border-box;
+    font-family:Arial,sans-serif;
+}
+
+body{
+    margin:0;
+    padding:15px;
+    background:#f5f5f5;
+}
+
+h1{
+    margin-top:0;
+}
+
+.topbar{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    margin-bottom:15px;
+}
+
+input,
+button{
+    padding:10px;
+    border-radius:6px;
+    border:1px solid #ccc;
+}
+
+button{
+    cursor:pointer;
+    font-weight:bold;
+}
+
+.search-box{
+    flex:1;
+    min-width:250px;
+    font-size:18px;
+}
+
+.table-container{
+    background:#fff;
+    border-radius:10px;
+    overflow:auto;
+    max-height:75vh;
+    box-shadow:0 2px 10px rgba(0,0,0,0.1);
+}
+
+table{
+    width:100%;
+    border-collapse:collapse;
+}
+
+thead{
+    position:sticky;
+    top:0;
+    background:#222;
+    color:#fff;
+}
+
+th,
+td{
+    padding:10px;
+    border-bottom:1px solid #ddd;
+    text-align:left;
+    vertical-align:top;
+}
+
+td:nth-child(2){
+    white-space:normal;
+    word-break:break-word;
+    min-width:300px;
+}
+
+td:last-child{
+    min-width:180px;
+}
+
+.highlight{
+    background:#d9ffd9 !important;
+}
+
+.btn-add{
+    background:#28a745;
+    color:#fff;
+    border:none;
+}
+
+.btn-custom{
+    background:#007bff;
+    color:#fff;
+    border:none;
+}
+
+.actual-good{
+    color:green;
+    font-weight:bold;
+}
+
+.actual-bad{
+    color:red;
+    font-weight:bold;
+}
+
+.stats{
+    margin-bottom:10px;
+    font-weight:bold;
+}
+
+.btn-reset{
+    background:#dc3545;
+    color:#fff;
+    border:none;
+}
+
+td:last-child button{
+
+    height:60px;
+
+    padding-top:18px;
+
+    padding-bottom:18px;
+}
+
+.action-buttons{
+
+    display:flex;
+
+    flex-direction:row;
+
+    gap:8px;
+
+    align-items:center;
+}
+
+.action-buttons button{
+
+    height:110px;
+
+    padding:0 25px;
+
+    font-size:20px;
+
+    font-weight:bold;
+}
+
+</style>
+</head>
+
+<body>
+
+<h1>Barcode Inventory System</h1>
+
+<div class="topbar">
+
+    <input
+        type="file"
+        id="fileInput"
+        accept=".xlsx,.xls"
+    >
+
+    <input
+        type="text"
+        id="barcodeInput"
+        class="search-box"
+        placeholder="Scan Barcode"
+        autofocus
+    >
+
+    <input
+        type="text"
+        id="searchInput"
+        class="search-box"
+        placeholder="Search Barcode or Description"
+    >
+
+    <button onclick="searchSimilar()">
+        Show Similar
+    </button>
+
+    <button onclick="renderTable()">
+        Show All
+    </button>
+
+    <button onclick="exportExcel()">
+        Export XLS
+    </button>
+
+<button onclick="downloadLogs()">
+    Download Logs
+</button>
+
+<button
+    class="btn-reset"
+    onclick="resetInventory()"
+>
+    Reset All
+</button>
+
+<button onclick="backupJSON()">
+    Backup JSON
+</button>
+
+<button onclick="restoreJSON()">
+    Restore JSON
+</button>
+
+<input
+    type="file"
+    id="restoreFile"
+    accept=".json"
+    style="display:none"
+>
+
+<button
+    class="btn-reset"
+    onclick="deleteAllData()"
+>
+    Delete All Data
+</button>
+
+</div>
+
+<div class="stats" id="stats">
+    Total Items: 0
+</div>
+
+<div class="table-container">
+
+    <table id="inventoryTable">
+
+        <thead>
+            <tr>
+                <th>Barcode</th>
+                <th>Description</th>
+                <th>SOH</th>
+                <th>Actual</th>
+                <th>Action</th>
+            </tr>
+        </thead>
+
+        <tbody></tbody>
+
+    </table>
+
+</div>
+
+<script>
+
+/* =====================================================
+   VARIABLES
+===================================================== */
+
+let inventory = [];
+let barcodeMap = new Map();
+
+const tbody =
+    document.querySelector(
+        "#inventoryTable tbody"
+    );
+
+const barcodeInput =
+    document.getElementById(
+        "barcodeInput"
+    );
+
+/* =====================================================
+   INDEXEDDB
+===================================================== */
+
+const DB_NAME = "BarcodeInventoryDB";
+
+const INVENTORY_STORE = "inventory";
+
+const LOG_STORE = "logs";
+
+const DB_VERSION = 2;
+
+let db;
+
+/* =====================================================
+   OPEN DB
+===================================================== */
+
+function openDB(){
+
+    return new Promise((resolve,reject)=>{
+
+        const request =
+            indexedDB.open(
+                DB_NAME,
+                DB_VERSION
+            );
+
+        request.onupgradeneeded =
+        function(event){
+
+            db = event.target.result;
+
+            /*
+            INVENTORY STORE
+            */
+
+            if(
+                !db.objectStoreNames.contains(
+                    INVENTORY_STORE
+                )
+            ){
+
+                const inventoryStore =
+                    db.createObjectStore(
+                        INVENTORY_STORE,
+                        { keyPath:"Barcode" }
+                    );
+
+                inventoryStore.createIndex(
+                    "Barcode",
+                    "Barcode",
+                    { unique:true }
+                );
+            }
+
+            /*
+            LOG STORE
+            */
+
+            if(
+                !db.objectStoreNames.contains(
+                    LOG_STORE
+                )
+            ){
+
+                db.createObjectStore(
+                    LOG_STORE,
+                    {
+                        keyPath:"id",
+                        autoIncrement:true
+                    }
+                );
+            }
+        };
+
+        request.onsuccess =
+        function(event){
+
+            db = event.target.result;
+
+            resolve();
+        };
+
+        request.onerror = reject;
+    });
+}
+
+/* =====================================================
+   SAVE ALL
+===================================================== */
+
+function saveAllInventory(){
+
+    return new Promise((resolve,reject)=>{
+
+        const tx =
+            db.transaction(
+                INVENTORY_STORE,
+                "readwrite"
+            );
+
+        const store =
+            tx.objectStore(INVENTORY_STORE);
+
+        store.clear();
+
+        for(const item of inventory){
+            store.put(item);
+        }
+
+        tx.oncomplete = ()=>resolve();
+
+        tx.onerror = reject;
+    });
+}
+
+/* =====================================================
+   SAVE SINGLE
+===================================================== */
+
+function saveSingleItem(item){
+
+    const tx =
+        db.transaction(
+            INVENTORY_STORE,
+            "readwrite"
+        );
+
+    tx.objectStore(INVENTORY_STORE)
+    .put(item);
+}
+
+
+/* =====================================================
+   SAVE LOG
+===================================================== */
+
+function saveLog(action, item, qty){
+
+    const tx =
+        db.transaction(
+            LOG_STORE,
+            "readwrite"
+        );
+
+    const store =
+        tx.objectStore(LOG_STORE);
+
+    store.add({
+
+        datetime:
+            new Date()
+            .toLocaleString(),
+
+        barcode:
+            item.Barcode,
+
+        description:
+            item.Description,
+
+        quantity:
+            qty,
+
+        actual:
+            item.Actual,
+
+        action:
+            action
+    });
+}
+/* =====================================================
+   LOAD INVENTORY
+===================================================== */
+
+function loadInventory(){
+
+    return new Promise((resolve,reject)=>{
+
+        const tx =
+            db.transaction(
+                INVENTORY_STORE,
+                "readonly"
+            );
+
+        const store =
+            tx.objectStore(INVENTORY_STORE);
+
+        const request =
+            store.getAll();
+
+        request.onsuccess =
+        function(){
+
+            inventory =
+                request.result || [];
+
+            barcodeMap.clear();
+
+            for(
+                let i=0;
+                i<inventory.length;
+                i++
+            ){
+
+                barcodeMap.set(
+                    inventory[i].Barcode,
+                    i
+                );
+            }
+
+            renderTable();
+
+            resolve();
+        };
+
+        request.onerror = reject;
+    });
+}
+
+/* =====================================================
+   IMPORT XLS
+===================================================== */
+
+document
+.getElementById("fileInput")
+.addEventListener(
+    "change",
+    handleFile
+);
+
+function handleFile(e){
+
+    const file =
+        e.target.files[0];
+
+    if(!file) return;
+
+    const reader =
+        new FileReader();
+
+    reader.onload =
+    async function(evt){
+
+        const data =
+            new Uint8Array(
+                evt.target.result
+            );
+
+        const workbook =
+            XLSX.read(
+                data,
+                { type:"array" }
+            );
+
+        const sheetName =
+            workbook.SheetNames[0];
+
+        const worksheet =
+            workbook.Sheets[sheetName];
+
+        const json =
+            XLSX.utils.sheet_to_json(
+                worksheet,
+                { defval:"" }
+            );
+
+        inventory = [];
+
+        barcodeMap.clear();
+
+        for(
+            let i=0;
+            i<json.length;
+            i++
+        ){
+
+            const row = json[i];
+
+            const item = {
+
+                Barcode:String(
+                    row["BARCODE"] || ""
+                ).trim(),
+
+                Description:
+                    row[
+                        "PRODUCT DESCRIPTION"
+                    ] || "",
+
+                Quantity:Number(
+                    row["SOH"] || 0
+                ),
+
+                Actual:Number(
+                    row["Actual"] || 0
+                )
+            };
+
+            inventory.push(item);
+
+            barcodeMap.set(
+                item.Barcode,
+                i
+            );
+        }
+
+        await saveAllInventory();
+
+        renderTable();
+
+        alert(
+            "Inventory Imported Successfully"
+        );
+    };
+
+    reader.readAsArrayBuffer(file);
+}
+
+/* =====================================================
+   RENDER TABLE
+===================================================== */
+
+function renderTable(filteredData = null){
+
+    const data = filteredData || inventory;
+
+    let html = "";
+
+    for(
+        let i=0;
+        i<data.length;
+        i++
+    ){
+
+        const item = data[i];
+
+        const actualClass =
+            item.Actual === item.Quantity
+            ? "actual-good"
+            : "actual-bad";
+
+        /*
+        GET REAL INDEX
+        */
+        const realIndex =
+            barcodeMap.get(item.Barcode);
+
+        html += `
+        <tr id="row-${realIndex}">
+
+            <td>
+                ${item.Barcode}
+            </td>
+
+            <td>
+                ${item.Description}
+            </td>
+
+            <td>
+                ${item.Quantity}
+            </td>
+
+            <td
+                id="actual-${realIndex}"
+                class="${actualClass}"
+            >
+                ${item.Actual}
+            </td>
+
+<td>
+
+    <div class="action-buttons">
+
+        <button
+            class="btn-add"
+            onclick="addOne(${realIndex})"
+        >
+            Add 1
+        </button>
+
+        <button
+            class="btn-custom"
+            onclick="addCustom(${realIndex})"
+        >
+            Add Custom
+        </button>
+
+    </div>
+
+</td>
+
+        </tr>
+        `;
+    }
+
+    tbody.innerHTML = html;
+
+    document.getElementById(
+        "stats"
+    ).innerHTML =
+    `Showing ${data.length} / ${inventory.length} Items`;
+}
+
+/* =====================================================
+   SEARCH SIMILAR
+===================================================== */
+
+function searchSimilar(){
+
+    const keyword =
+        document
+        .getElementById("searchInput")
+        .value
+        .trim()
+        .toLowerCase();
+
+    if(!keyword){
+
+        renderTable();
+
+        return;
+    }
+
+    /*
+    SEARCH ONLY ON CLICK
+    SUPER FAST
+    */
+
+    const filtered =
+        inventory.filter(item => {
+
+            return (
+                item.Barcode
+                .toLowerCase()
+                .includes(keyword)
+
+                ||
+
+                item.Description
+                .toLowerCase()
+                .includes(keyword)
+            );
+        });
+
+    renderTable(filtered);
+}
+
+/* =====================================================
+   UPDATE ROW
+===================================================== */
+
+function updateRow(index){
+
+    const item =
+        inventory[index];
+
+    const actualCell =
+        document.getElementById(
+            `actual-${index}`
+        );
+
+    actualCell.innerText =
+        item.Actual;
+
+    actualCell.className =
+        item.Actual === item.Quantity
+        ? "actual-good"
+        : "actual-bad";
+
+    const row =
+        document.getElementById(
+            `row-${index}`
+        );
+
+    row.classList.add(
+        "highlight"
+    );
+
+    setTimeout(()=>{
+
+        row.classList.remove(
+            "highlight"
+        );
+
+    },300);
+}
+
+/* =====================================================
+   ADD ONE
+===================================================== */
+
+function addOne(index){
+
+    if(
+        !confirm(
+            "Add 1 quantity?"
+        )
+    ) return;
+
+    inventory[index].Actual++;
+
+    saveSingleItem(
+        inventory[index]
+    );
+
+    saveLog(
+        "ADD ONE",
+        inventory[index],
+        1
+    );
+
+    updateRow(index);
+}
+
+/* =====================================================
+   ADD CUSTOM
+===================================================== */
+
+function addCustom(index){
+
+    const qty =
+        prompt(
+            "Enter quantity (+ or -):"
+        );
+
+    if(qty === null) return;
+
+    const num =
+        Number(qty);
+
+    if(isNaN(num)){
+
+        alert(
+            "Invalid quantity"
+        );
+
+        return;
+    }
+
+    if(
+        !confirm(
+            `Apply ${num}?`
+        )
+    ) return;
+
+    inventory[index].Actual += num;
+
+    saveSingleItem(
+        inventory[index]
+    );
+
+    saveLog(
+        "CUSTOM ADJUSTMENT",
+        inventory[index],
+        num
+    );
+
+    updateRow(index);
+}
+
+/* =====================================================
+   BARCODE SCAN
+===================================================== */
+
+barcodeInput.addEventListener(
+    "keydown",
+    function(e){
+
+        if(e.key !== "Enter")
+            return;
+
+        const barcode =
+            barcodeInput.value.trim();
+
+        if(!barcode)
+            return;
+
+        const index =
+            barcodeMap.get(
+                barcode
+            );
+
+        if(
+            index !== undefined
+        ){
+
+            inventory[index]
+            .Actual++;
+            
+            saveLog(
+    "BARCODE SCAN",
+    inventory[index],
+    1
+);
+
+            saveSingleItem(
+                inventory[index]
+            );
+
+            updateRow(index);
+
+            document
+            .getElementById(
+                `row-${index}`
+            )
+            .scrollIntoView({
+                block:"center"
+            });
+
+        }else{
+
+            alert(
+                "Barcode Not Found"
+            );
+        }
+
+        barcodeInput.value = "";
+
+        barcodeInput.focus();
+    }
+);
+
+/* =====================================================
+   EXPORT
+===================================================== */
+
+function exportExcel(){
+
+    const exportData =
+        inventory.map(item=>({
+
+            BARCODE:
+                item.Barcode,
+
+            "PRODUCT DESCRIPTION":
+                item.Description,
+
+            SOH:
+                item.Quantity,
+
+            Actual:
+                item.Actual
+        }));
+
+    const worksheet =
+        XLSX.utils.json_to_sheet(
+            exportData
+        );
+
+    const workbook =
+        XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(
+        workbook,
+        worksheet,
+        "Inventory"
+    );
+
+    XLSX.writeFile(
+    workbook,
+    "Inventory_Result.xls",
+    {
+        bookType:"xls"
+    }
+);
+}
+
+/* =====================================================
+   DOWNLOAD LOGS
+===================================================== */
+
+function downloadLogs(){
+
+    const tx =
+        db.transaction(
+            LOG_STORE,
+            "readonly"
+        );
+
+    const store =
+        tx.objectStore(LOG_STORE);
+
+    const request =
+        store.getAll();
+
+    request.onsuccess =
+    function(){
+
+        const logs =
+            request.result || [];
+
+        if(logs.length === 0){
+
+            alert(
+                "No logs found"
+            );
+
+            return;
+        }
+
+        const worksheet =
+            XLSX.utils.json_to_sheet(
+                logs
+            );
+
+        const workbook =
+            XLSX.utils.book_new();
+
+        XLSX.utils.book_append_sheet(
+            workbook,
+            worksheet,
+            "Logs"
+        );
+
+        XLSX.writeFile(
+    workbook,
+    "Inventory_Logs.xls",
+    {
+        bookType:"xls"
+    }
+);
+    };
+}
+
+/* =====================================================
+   RESET INVENTORY
+===================================================== */
+
+async function resetInventory(){
+
+    /*
+    FIRST CONFIRMATION
+    */
+
+    const confirm1 =
+        confirm(
+            "WARNING:\n\nThis will reset ALL Actual counts and DELETE ALL logs.\n\nContinue?"
+        );
+
+    if(!confirm1)
+        return;
+
+    /*
+    SECOND CONFIRMATION
+    */
+
+    const confirmText =
+        prompt(
+            'Type RESET to confirm:'
+        );
+
+    if(confirmText !== "RESET"){
+
+        alert(
+            "Reset cancelled"
+        );
+
+        return;
+    }
+
+    /*
+    RESET ALL ACTUAL COUNTS
+    */
+
+    for(
+        let i=0;
+        i<inventory.length;
+        i++
+    ){
+
+        inventory[i].Actual = 0;
+    }
+
+    /*
+    SAVE INVENTORY
+    */
+
+    await saveAllInventory();
+
+    /*
+    CLEAR LOGS
+    */
+
+    const tx =
+        db.transaction(
+            LOG_STORE,
+            "readwrite"
+        );
+
+    const store =
+        tx.objectStore(LOG_STORE);
+
+    store.clear();
+
+    /*
+    SAVE RESET LOG
+    */
+
+    saveLog(
+        "SYSTEM RESET",
+        {
+            Barcode:"SYSTEM",
+            Description:"ALL INVENTORY RESET"
+        },
+        0
+    );
+
+    /*
+    REFRESH UI
+    */
+
+    renderTable();
+
+    alert(
+        "Inventory and logs reset successfully."
+    );
+}
+/* =====================================================
+   BACKUP TO JSON
+===================================================== */
+
+async function backupJSON(){
+
+    /*
+    LOAD LOGS
+    */
+
+    const logs =
+        await getAllLogs();
+
+    /*
+    COMPLETE BACKUP
+    */
+
+    const backupData = {
+
+        backupDate:
+            new Date()
+            .toLocaleString(),
+
+        inventory:
+            inventory,
+
+        logs:
+            logs
+    };
+
+    /*
+    CREATE JSON FILE
+    */
+
+    const jsonString =
+        JSON.stringify(
+            backupData,
+            null,
+            2
+        );
+
+    const blob =
+        new Blob(
+            [jsonString],
+            {
+                type:"application/json"
+            }
+        );
+
+    const url =
+        URL.createObjectURL(blob);
+
+    const a =
+        document.createElement("a");
+
+    a.href = url;
+
+    a.download =
+        `Inventory_Backup_${
+            Date.now()
+        }.json`;
+
+    a.click();
+
+    URL.revokeObjectURL(url);
+
+    alert(
+        "Backup downloaded successfully."
+    );
+}
+
+/* =====================================================
+   RESTORE JSON
+===================================================== */
+
+document
+.getElementById("restoreFile")
+.addEventListener(
+    "change",
+    restoreJSONFile
+);
+
+function restoreJSON(){
+
+    /*
+    FIRST CONFIRMATION
+    */
+
+    const confirm1 =
+        confirm(
+            "WARNING:\n\nThis will OVERWRITE current inventory and logs using backup data.\n\nContinue?"
+        );
+
+    if(!confirm1)
+        return;
+
+    /*
+    SECOND CONFIRMATION
+    */
+
+    const confirm2 =
+        prompt(
+            'Type RESTORE to continue:'
+        );
+
+    if(confirm2 !== "RESTORE"){
+
+        alert(
+            "Restore cancelled."
+        );
+
+        return;
+    }
+
+    /*
+    OPEN FILE PICKER
+    */
+
+    document
+    .getElementById("restoreFile")
+    .click();
+}
+
+/* =====================================================
+   RESTORE JSON FILE
+===================================================== */
+
+async function restoreJSONFile(e){
+
+    const file =
+        e.target.files[0];
+
+    if(!file)
+        return;
+
+    const reader =
+        new FileReader();
+
+    reader.onload =
+    async function(evt){
+
+        try{
+
+            const data =
+                JSON.parse(
+                    evt.target.result
+                );
+
+            /*
+            VALIDATE BACKUP
+            */
+
+            if(
+                !data.inventory ||
+                !Array.isArray(
+                    data.inventory
+                )
+            ){
+
+                alert(
+                    "Invalid backup file."
+                );
+
+                return;
+            }
+
+            /*
+            RESTORE INVENTORY
+            */
+
+            inventory =
+                data.inventory;
+
+            barcodeMap.clear();
+
+            for(
+                let i=0;
+                i<inventory.length;
+                i++
+            ){
+
+                barcodeMap.set(
+                    inventory[i].Barcode,
+                    i
+                );
+            }
+
+            /*
+            SAVE INVENTORY
+            */
+
+            await saveAllInventory();
+
+            /*
+            CLEAR LOGS
+            */
+
+            await new Promise((resolve,reject)=>{
+
+                const tx =
+                    db.transaction(
+                        LOG_STORE,
+                        "readwrite"
+                    );
+
+                const store =
+                    tx.objectStore(
+                        LOG_STORE
+                    );
+
+                const request =
+                    store.clear();
+
+                request.onsuccess =
+                    ()=>resolve();
+
+                request.onerror =
+                    reject;
+            });
+
+            /*
+            RESTORE LOGS
+            */
+
+            if(
+                data.logs &&
+                Array.isArray(
+                    data.logs
+                )
+            ){
+
+                await new Promise((resolve,reject)=>{
+
+                    const tx =
+                        db.transaction(
+                            LOG_STORE,
+                            "readwrite"
+                        );
+
+                    const store =
+                        tx.objectStore(
+                            LOG_STORE
+                        );
+
+                    for(
+                        const log of data.logs
+                    ){
+
+                        delete log.id;
+
+                        store.add(log);
+                    }
+
+                    tx.oncomplete =
+                        ()=>resolve();
+
+                    tx.onerror =
+                        reject;
+                });
+            }
+
+            /*
+            REFRESH TABLE
+            */
+
+            renderTable();
+
+            alert(
+                "Backup restored successfully."
+            );
+
+        }catch(error){
+
+            console.error(error);
+
+            alert(
+                "Failed to restore backup."
+            );
+        }
+
+        /*
+        RESET FILE INPUT
+        */
+
+        e.target.value = "";
+    };
+
+    reader.readAsText(file);
+}
+
+/* =====================================================
+   GET ALL LOGS
+===================================================== */
+
+function getAllLogs(){
+
+    return new Promise((resolve,reject)=>{
+
+        const tx =
+            db.transaction(
+                LOG_STORE,
+                "readonly"
+            );
+
+        const store =
+            tx.objectStore(LOG_STORE);
+
+        const request =
+            store.getAll();
+
+        request.onsuccess =
+        function(){
+
+            resolve(
+                request.result || []
+            );
+        };
+
+        request.onerror = reject;
+    });
+}
+
+/* =====================================================
+   DELETE ALL DATA
+===================================================== */
+
+async function deleteAllData(){
+
+    /*
+    CONFIRM 1
+    */
+
+    const confirm1 =
+        confirm(
+            "WARNING:\n\nThis will permanently DELETE:\n\n- Inventory\n- Actual Counts\n- Logs\n- IndexedDB Data\n\nContinue?"
+        );
+
+    if(!confirm1)
+        return;
+
+    /*
+    CONFIRM 2
+    */
+
+    const confirm2 =
+        prompt(
+            'Type DELETE ALL to continue:'
+        );
+
+    if(confirm2 !== "DELETE ALL"){
+
+        alert(
+            "Delete cancelled."
+        );
+
+        return;
+    }
+
+    /*
+    DELETE DATABASE
+    */
+
+    db.close();
+
+    const deleteRequest =
+        indexedDB.deleteDatabase(
+            DB_NAME
+        );
+
+    deleteRequest.onsuccess =
+    function(){
+
+        inventory = [];
+
+        barcodeMap.clear();
+
+        renderTable();
+
+        alert(
+            "All data deleted successfully."
+        );
+
+        location.reload();
+    };
+
+    deleteRequest.onerror =
+    function(){
+
+        alert(
+            "Failed to delete database."
+        );
+    };
+}
+
+
+/* =====================================================
+   AUTO LOAD
+===================================================== */
+
+(async function(){
+
+    await openDB();
+
+    await loadInventory();
+
+})();
+
+</script>
+
+
+<script>
+
+/* =====================================================
+   REGISTER SERVICE WORKER
+===================================================== */
+
+if("serviceWorker" in navigator){
+
+    window.addEventListener(
+        "load",
+        ()=>{
+
+            navigator.serviceWorker
+            .register("./sw.js")
+            .then(()=>{
+
+                console.log(
+                    "Service Worker Registered"
+                );
+
+            })
+            .catch(err=>{
+
+                console.error(err);
+
+            });
+        }
+    );
+}
+
+</script>
+
+
+</body>
+</html>
