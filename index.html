@@ -285,6 +285,47 @@ const barcodeInput =
     document.getElementById(
         "barcodeInput"
     );
+    
+/* =====================================================
+   AUTO SELECT INPUT TEXT
+===================================================== */
+
+const searchInput =
+    document.getElementById(
+        "searchInput"
+    );
+
+/*
+BARCODE INPUT
+*/
+
+barcodeInput.addEventListener("focus", ()=>{
+
+    barcodeInput.select();
+
+});
+
+barcodeInput.addEventListener("click", ()=>{
+
+    barcodeInput.select();
+
+});
+
+/*
+SEARCH INPUT
+*/
+
+searchInput.addEventListener("focus", ()=>{
+
+    searchInput.select();
+
+});
+
+searchInput.addEventListener("click", ()=>{
+
+    searchInput.select();
+
+});
 
 /* =====================================================
    INDEXEDDB
