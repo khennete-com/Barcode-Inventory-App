@@ -1,4 +1,4 @@
-const CACHE_NAME = "Barcode-v1";
+const CACHE_NAME = "Barcode-v2";
 
 const FILES_TO_CACHE = [
   "./",
